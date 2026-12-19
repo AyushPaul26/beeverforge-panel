@@ -236,7 +236,7 @@ test.describe("the product chat is a socket", () => {
     await expect.poll(() => subscribes().some((f) => f.room === true)).toBe(true);
     await page.locator("[data-first]").click();
     await expect.poll(() => subscribes().some((f) => f.room === false && !f.session)).toBe(true);
-    await page.getByRole("button", { name: "New conversation" }).click();
+    await page.getByRole("button", { name: "New conversation", exact: true }).click();
     await expect.poll(() => subscribes().some((f) => Boolean(f.session))).toBe(true);
     // A private conversation is the server's to key by who the browser is; the page names at most
     // one of this person's own conversations, by the id it minted for it ("" for the first).

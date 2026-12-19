@@ -466,6 +466,9 @@ function Rail({
   const first = all.find((x) => !x.session);
   const needle = find.trim().toLowerCase();
   const mine = all.filter((x) => x.session && (!needle || x.title?.toLowerCase().includes(needle) || x.last?.toLowerCase().includes(needle)));
+  // Only once the list was read: before that, the open conversation may be a kept one the list has not named.
+  const listed = sessions.data?.data?.sessions;
+  const fresh = !room && Boolean(session) && !needle && Array.isArray(listed) && !listed.some((x) => x.session === session);
   return (
     <aside id="product-rail" className={s.rail} data-fit={fit} aria-labelledby="product-rail-title">
       <div className={s.railHead}>
@@ -502,6 +505,17 @@ function Rail({
             <b>Your first conversation</b>
             <span>private — only you</span>
           </button>
+        )}
+        {/* A conversation just started has said nothing yet, so the server does not list it: it is
+            listed here, marked as the one open, and offers no rename or delete until it holds
+            something (the core page does the same). */}
+        {fresh && (
+          <div className={s.convRow}>
+            <button type="button" className={s.conv} aria-current="true" onClick={() => onPick(false, session)}>
+              <b>New conversation</b>
+              <span>say something to start it</span>
+            </button>
+          </div>
         )}
         {needle && !mine.length && all.some((x) => x.session) && <p className={s.sub}>No conversation of yours matches.</p>}
         {mine.map((x) => (
@@ -610,6 +624,17 @@ function Conversation({
   const chat = useProductConversation(project, room, session);
   const composer = useRef<HTMLTextAreaElement>(null);
   const client = useQueryClient();
+  // A conversation just started is listed once something was said in it. The list is read as a message
+  // is sent, which can be before the server has stored it, so it is read again as the lines change,
+  // for as long as the open conversation is not in it (the entry "New conversation" gives way then).
+  const lastLine = chat.turns.at(-1)?.id;
+  useEffect(() => {
+    if (room || !session || !lastLine) return;
+    const key = ["product-act", "product_sessions", project];
+    const read = client.getQueriesData<{ data?: { sessions?: SessionRow[] } }>({ queryKey: key });
+    const listed = read.some(([, answer]) => answer?.data?.sessions?.some((x) => x.session === session));
+    if (read.length && !listed) void client.invalidateQueries({ queryKey: key });
+  }, [client, project, room, session, lastLine]);
   // A report asked for from the Cards view is said here, once, and stays with the thread.
   const report = useReports((st) => st.last);
   const reported = useRef(useReports.getState().last?.n ?? 0);
