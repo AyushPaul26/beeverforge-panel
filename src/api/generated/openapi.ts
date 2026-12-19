@@ -3876,7 +3876,11 @@ export interface components {
         } & {
             [key: string]: unknown;
         };
-        /** SentFile */
+        /**
+         * SentFile
+         * @description One file sent in a conversation. `filed` is the path a person filed it to in the context
+         *     repository, `""` when nobody did (`product.attachments.listed_in`) — a path, not a flag.
+         */
         SentFile: {
             /** Id */
             id?: string | null;
@@ -3887,7 +3891,7 @@ export interface components {
             /** Size */
             size?: number | null;
             /** Filed */
-            filed?: boolean | null;
+            filed?: string | null;
         } & {
             [key: string]: unknown;
         };

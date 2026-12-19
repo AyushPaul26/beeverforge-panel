@@ -21,14 +21,16 @@ import { Button, Dot, Note, Skeleton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Markdown } from "../../ui/Markdown";
 import { toast } from "../../ui/toast";
-import { bytes, named, useAttachments } from "./attachments";
+import { bytes, filesKey, named, useAttachments } from "./attachments";
 import type { Filed } from "../requirements/requirements";
 import { ProductCard } from "./ProductCard";
+import { SentFiles, type Where } from "./SentFiles";
 import { useReports } from "./reports";
 import { PreviewWalk } from "./PreviewWalk";
 import { addressNow, pageContext } from "./pageContext";
 import { SystemMap } from "./SystemMap";
 import { documentCounts, useDocuments } from "./documents";
+import { ConversationFiles } from "./ConversationFiles";
 import { ProductDocuments } from "./ProductDocuments";
 import { PresenceLine } from "./PresenceLine";
 import { asPanel, fitNow, keep, kept, KEPT, keptWidth, PANEL, PANEL_TITLE, useFit, useRoomTop, VIEWS, widest, type Fit, type PanelId } from "./frame";
@@ -337,7 +339,12 @@ export function ProductPage({ card, preview = false, onCardAddress }: Linked = {
                 }}
               />
             )}
-            {panel === "docs" && <ProductDocuments project={project} onAsk={(p) => prefill(`About ${p}: `)} />}
+            {panel === "docs" && (
+              <>
+                <ConversationFiles project={project} room={room} session={session} agent={agent} />
+                <ProductDocuments project={project} onAsk={(p) => prefill(`About ${p}: `)} />
+              </>
+            )}
             {panel === "system" && <SystemMap project={project} />}
           </div>
         </aside>
@@ -766,6 +773,8 @@ export function Conversation({
       attachments.clear();
       setHint("");
       void client.invalidateQueries({ queryKey: ["product-act", "product_sessions", project] });
+      // What this message carried is among the conversation's files now.
+      void client.invalidateQueries({ queryKey: filesKey(project, room, session) });
     } else {
       toast.alarm("Not sent", "The conversation is reconnecting — try again in a moment.");
     }
@@ -844,7 +853,7 @@ export function Conversation({
         ) : !chat.turns.length ? (
           <Empty agent={agent} room={room} onPick={(t) => { if (composer.current) { composer.current.value = t; drafts.set(draftKey, t); composer.current.focus(); } }} />
         ) : (
-          chat.turns.map((t) => <Bubble key={t.id} t={t} agent={agent} now={now} />)
+          chat.turns.map((t) => <Bubble key={t.id} t={t} agent={agent} now={now} at={{ project, room, session }} />)
         )}
         {(chat.presence.state === "thinking" || chat.presence.state === "answering") && !(chat.presence.ahead > 0) && (
           <div className={s.typing} aria-label={`${agent} is answering`}>
@@ -942,7 +951,7 @@ export function Conversation({
   );
 }
 
-function Bubble({ t, agent, now }: { t: Turn; agent: string; now: number }) {
+function Bubble({ t, agent, now, at }: { t: Turn; agent: string; now: number; at: Where }) {
   return (
     <div className={s.bubble} data-who={t.mine ? "me" : t.who} data-sending={t.sending || undefined} data-refused={t.label === "Refused" || undefined}>
       {!t.mine && (
@@ -952,17 +961,7 @@ function Bubble({ t, agent, now }: { t: Turn; agent: string; now: number }) {
         </span>
       )}
       {t.who === "agent" ? <Markdown>{withoutSignOff(t.text, agent)}</Markdown> : t.text && !isFilesPlaceholder(t.text, t.attachments) ? <p>{t.text}</p> : null}
-      {!!t.attachments?.length && (
-        <ul className={s.files} aria-label="Files">
-          {t.attachments.map((a, i) => (
-            <li key={a.id ?? i}>
-              {a.url ? <img src={a.url} alt="" className={s.thumb} /> : <Icon name="file" size={13} />}
-              <span className={s.fileName}>{a.name ?? a.id}</span>
-              {a.size ? <span className={s.fileState}>{bytes(a.size)}</span> : null}
-            </li>
-          ))}
-        </ul>
-      )}
+      {!!t.attachments?.length && <SentFiles files={t.attachments} at={at} />}
       <span className={s.when}>{t.refused ? `Not delivered — ${t.refused}` : t.sending ? "sending…" : t.receipt ? `${ago(t.ts, now)} · ${t.receipt}` : ago(t.ts, now)}</span>
     </div>
   );
