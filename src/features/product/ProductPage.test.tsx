@@ -25,8 +25,18 @@ const room = vi.hoisted(() => ({
   hold: {} as Record<string, Promise<void>>,
   presence: { state: "idle", ahead: 0 } as { state: string; ahead: number },
   reqs: [{ number: 7, title: "Export", status: "draft" }] as Record<string, unknown>[],
+  findings: [] as Record<string, unknown>[],
+  docs: {} as Record<string, unknown>,
+  confirmed: [] as string[],
 }));
-vi.mock("../../api/http", async (original) => ({ ...(await original<typeof import("../../api/http")>()), get: async () => ({}) }));
+vi.mock("../../api/http", async (original) => ({ ...(await original<typeof import("../../api/http")>()), get: async () => {
+    if (room.refused.documents) {
+      const { Refusal } = await import("../../api/http");
+      throw new Refusal(409, { ok: false, message: "the documents are not readable by this session" });
+    }
+    return room.docs;
+  },
+}));
 vi.mock("../../api/actions", () => ({
   act: async (name: string, params: Record<string, unknown> = {}) => {
     room.asked.push(name);
@@ -43,7 +53,7 @@ vi.mock("../../api/actions", () => ({
     return {
       ok: true,
       message: name === "product_triage" ? "Two cards wait for triage." : "",
-      data: name === "product_requirements" ? { requirements: room.reqs } : name === "product_sessions" ? { sessions: room.sessions } : name === "product_agenda" ? { items: [] } : {},
+      data: name === "product_requirements" ? { requirements: room.reqs, findings: room.findings } : name === "product_sessions" ? { sessions: room.sessions } : name === "product_agenda" ? { items: [] } : {},
     };
   },
 }));
@@ -85,6 +95,9 @@ beforeEach(() => {
   room.notes = [];
   room.refused = {};
   room.reqs = [{ number: 7, title: "Export", status: "draft" }];
+  room.findings = [];
+  room.docs = {};
+  room.confirmed = [];
   localStorage.setItem("bf.prod.room", "0");
   Element.prototype.scrollTo = () => {};
 });
@@ -125,7 +138,7 @@ describe("Ask on a requirement", () => {
   const box = () => screen.getByLabelText("Message the product role") as HTMLTextAreaElement;
   const ask = async () => fireEvent.click(await screen.findByRole("button", { name: "Ask" }));
   // The requirements are a view of the panel, opened from the conversation's head (#225).
-  const requirements = () => fireEvent.click(screen.getByRole("button", { name: "Requirements" }));
+  const requirements = () => fireEvent.click(screen.getByRole("button", { name: /^Requirements( \d|$)/ }));
 
   it("fills the box again when the page is opened a second time", async () => {
     open("ask-twice");
@@ -137,7 +150,7 @@ describe("Ask on a requirement", () => {
     cleanup();
     // The view left open is opened again on the next visit.
     open("ask-twice");
-    expect(screen.getByRole("button", { name: "Requirements" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /^Requirements( \d|$)/ }).getAttribute("aria-pressed")).toBe("true");
     await ask();
     await waitFor(() => expect(box().value).toBe("About requirement 7 (Export): "));
   });
@@ -157,7 +170,7 @@ describe("Ask on a requirement", () => {
 // BeeverForge/beeverforge-panel#371. A view opened again is read again (the core's page read a tab
 // whenever it was opened), and shows what it held until the answer lands.
 describe("a view opened again", () => {
-  const view = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name }));
+  const view = (name: string | RegExp) => fireEvent.click(screen.getByRole("button", { name: typeof name === "string" ? new RegExp(`^${name}( \\d|$)`) : name }));
   const reads = (name: string) => room.asked.filter((n) => n === name).length;
 
   it("is read again at once, never held for a few seconds", async () => {
@@ -416,7 +429,7 @@ describe("what the last breakdown left out, on the requirement's row", () => {
   ];
   const rows = async () => {
     open("left-out");
-    fireEvent.click(screen.getByRole("button", { name: "Requirements" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Requirements( \d|$)/ }));
     return (await screen.findAllByRole("listitem"))[0]!;
   };
 
@@ -444,6 +457,104 @@ describe("what the last breakdown left out, on the requirement's row", () => {
     room.reqs = [{ number: 7, title: "Export", status: "accepted" }];
     const row = await rows();
     expect(row.textContent).not.toMatch(/not filed/);
+  });
+});
+
+// BeeverForge/beeverforge-panel#102 (the requirements' part): counts on the views, the findings, and what
+// accepting will do.
+describe("the requirements of the product", () => {
+  const view = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
+
+  it("say how many are written down on their button, and how many documents were read and not", async () => {
+    room.reqs = [{ number: 1, title: "A", status: "accepted" }, { number: 2, title: "B", status: "proposed" }];
+    room.docs = {
+      checked_at: "2026-12-01T10:00:00Z",
+      documents: [{ path: "a.md" }, { path: "requirements/0001.md" }],
+      documents_internal: [{ path: "b.md" }],
+      unreadable: [{ path: "c.pdf", reason: "protected" }],
+    };
+    open("counts");
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Requirements( \d|$)/ }).getAttribute("title")).toBe("Requirements: 2 written down"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /^Documents( \d|$)/ }).getAttribute("title")).toBe("Documents: 2 read, 1 could not be read"));
+  });
+
+  it("say no count for a read the server refused, never 0", async () => {
+    room.refused.product_requirements = "the requirements are not readable by this session";
+    room.refused.documents = "the documents are not readable by this session";
+    open("no-counts");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("button", { name: /^Requirements( \d|$)/ }).getAttribute("title")).toBe("Requirements");
+    expect(screen.getByRole("button", { name: /^Documents( \d|$)/ }).getAttribute("title")).toBe("Documents");
+  });
+
+  it("say no count for documents the server has not read yet", async () => {
+    room.docs = {};
+    open("not-read");
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByRole("button", { name: /^Documents( \d|$)/ }).getAttribute("title")).toBe("Documents");
+  });
+
+  // jsdom lays out no container query, so the narrow head is pinned in the stylesheet: the words and the
+  // count it stops drawing are clipped, never display:none, which would take them out of the name (the
+  // browser suite found Requirements nameless in a narrow head).
+  it("keep the name of a button whose words the narrow head stops drawing", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync("src/features/product/product.module.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    const narrow = css.slice(css.indexOf("@container chat (max-width: 820px)"));
+    const rule = narrow.slice(0, narrow.indexOf("}", narrow.indexOf("{", narrow.indexOf(".pbtn:not(.forYou) .lbl"))) + 1);
+    expect(rule).toContain(".pbtn:not(.forYou) .lbl");
+    expect(rule).not.toMatch(/display:\s*none/);
+    expect(rule).toMatch(/clip-path:/);
+  });
+
+  it("name the button by what is seen, count included, and the words after it", async () => {
+    room.reqs = [{ number: 1, title: "A", status: "accepted" }];
+    room.docs = { checked_at: "2026-12-01T10:00:00Z", documents: [{ path: "a.md" }], unreadable: [{ path: "c.pdf" }] };
+    open("names");
+    expect(await screen.findByRole("button", { name: "Requirements 1 written down" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Documents 1 read, 1 could not be read" })).toBeTruthy();
+  });
+
+  it("list the findings as the server said them, level, message and path", async () => {
+    room.findings = [{ level: "warning", message: "REQ-0003 contradicts REQ-0001", path: "requirements/0003.md" }];
+    open("findings");
+    view("Requirements");
+    expect(await screen.findByText(/REQ-0003 contradicts REQ-0001/)).toBeTruthy();
+    expect(screen.getByText(/requirements\/0003\.md/)).toBeTruthy();
+    expect(screen.getByText("warning")).toBeTruthy();
+  });
+
+  it("list the findings even when nothing is written down", async () => {
+    room.reqs = [];
+    room.findings = [{ level: "error", message: "the folder is unreadable" }];
+    open("findings-empty");
+    view("Requirements");
+    expect(await screen.findByText(/the folder is unreadable/)).toBeTruthy();
+    expect(screen.getByText(/Nothing is written down yet/)).toBeTruthy();
+  });
+
+  it("say nothing of findings when there are none", async () => {
+    open("no-findings");
+    view("Requirements");
+    await screen.findByRole("button", { name: "Ask" });
+    expect(screen.queryByRole("list", { name: "Findings" })).toBeNull();
+  });
+
+  it("tell a requirement read from the code that accepting files no work, and any other that it does", async () => {
+    const confirm = vi.spyOn(window, "confirm").mockImplementation((m) => (room.confirmed.push(String(m)), false));
+    room.reqs = [
+      { number: 7, title: "Export", status: "observed", came_from_the_code: true },
+      { number: 8, title: "Mail", status: "proposed" },
+    ];
+    open("accept-words");
+    view("Requirements");
+    const accepts = await screen.findAllByRole("button", { name: "Accept" });
+    fireEvent.click(accepts[0]!);
+    fireEvent.click(accepts[1]!);
+    expect(room.confirmed[0]).toMatch(/no work is filed/);
+    expect(room.confirmed[1]).toMatch(/work is filed onto the board/);
+    expect(room.confirmed[1]).not.toMatch(/no work is filed/);
+    confirm.mockRestore();
   });
 });
 
