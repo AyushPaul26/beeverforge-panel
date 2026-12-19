@@ -24,6 +24,7 @@ import { bytes, named, useAttachments } from "./attachments";
 import type { Filed } from "../requirements/requirements";
 import { ProductCard } from "./ProductCard";
 import { PreviewWalk } from "./PreviewWalk";
+import { addressNow, pageContext } from "./pageContext";
 import { SystemMap } from "./SystemMap";
 import { ProductDocuments } from "./ProductDocuments";
 import { PresenceLine } from "./PresenceLine";
@@ -635,7 +636,7 @@ function Conversation({
     if (!text && !carried.length) return;
     // In the room the role answers what names it; a message from this box is meant for it.
     const said = room && !/(^|[^\w@])@(po|product)(?!\w)/i.test(text) ? `@po ${text}`.trim() : text;
-    if (chat.say(said, carried, { page: "product", project })) {
+    if (chat.say(said, carried, pageContext(addressNow(), project))) {
       if (box) {
         box.value = "";
         box.style.height = "";
