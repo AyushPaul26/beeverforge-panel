@@ -4,11 +4,12 @@
 // as if it were all, a control reads the next page of delivered cards, and a total nobody could
 // count is said as that, never as none.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act as reactAct, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { BoardCard, BoardRead, ColumnWindow } from "../../api/types";
+import type { ActResult, BoardCard, BoardRead, ColumnWindow } from "../../api/types";
 import { WordsContext } from "../../api/words";
+import { useToasts } from "../../ui/toast";
 import { WORDS } from "../../testing/words";
 import { rememberedLabels } from "./boardFilter";
 import { BoardPage } from "./BoardPage";
@@ -22,6 +23,7 @@ const server = vi.hoisted(() => ({
   project: "acme",
   held: null as Promise<void> | null,
   asked: [] as string[],
+  move: vi.fn<(name: string, params: Record<string, unknown>) => Promise<ActResult>>(),
 }));
 
 vi.mock("../../api/http", async (original) => ({
@@ -43,6 +45,7 @@ vi.mock("../../api/http", async (original) => ({
     return [];
   },
 }));
+vi.mock("../../api/actions", () => ({ act: server.move }));
 vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
   Navigate: () => null,
@@ -77,6 +80,8 @@ beforeEach(() => {
   server.search = {};
   server.project = "acme";
   server.held = null;
+  server.move.mockReset();
+  useToasts.setState({ toasts: [] });
   localStorage.clear();
 });
 afterEach(cleanup);
@@ -181,6 +186,50 @@ describe("reading the delivered cards past the window", () => {
     expect(screen.queryByText("Card 5")).toBeNull();
     expect(screen.getByText("Card 3")).toBeTruthy();
     expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+});
+describe("moving a card while an older Done page is showing", () => {
+  async function openOlderPage() {
+    server.board = (offset) => ({
+      ...BOARD([card(1, "To Do"), card(offset === 30 ? 11 : 2, "Done")], {
+        done: window({ shown: 1, total: 41, days: offset < 0 ? 14 : null, offset: Math.max(offset, 0), more: offset !== 30, said: offset === 30 ? "Older delivered cards" : "Recent delivered cards" }),
+      }),
+      columns: ["To Do", "Queue", "Done"],
+      column_keys: ["backlog", "todo", "done"],
+      // Only the paged response carries this column, so the queue toast must read that page.
+      pickup_column: offset === 30 ? "Queue" : undefined,
+    });
+    draw();
+    fireEvent.click(within(await done()).getByRole("button", { name: "Show every delivered card" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Older" }));
+    await screen.findByText("Card 11");
+  }
+
+  it.each(["refused", "accepted"] as const)("draws the move before the answer, then handles it when %s", async (outcome) => {
+    let settle = () => {};
+    server.move.mockImplementation(() => new Promise((resolve, reject) => {
+      settle = () => outcome === "accepted"
+        ? resolve({ ok: true, message: "Moved", data: {} })
+        : reject(new Error("The board refused this move"));
+    }));
+    await openOlderPage();
+    const source = () => screen.getByRole("region", { name: /^To Do/ });
+    const destination = () => screen.getByRole("region", { name: /^Queue/ });
+    fireEvent.keyDown(within(source()).getByRole("button", { name: /Card 1/ }), { key: "ArrowRight" });
+    await waitFor(() => expect(server.move).toHaveBeenCalledWith("card_move", { project: "acme", issue: "1", column: "Queue" }));
+    expect(await within(destination()).findByText("Card 1")).toBeTruthy();
+    expect(within(source()).queryByText("Card 1")).toBeNull();
+    expect(screen.getByText("Card 11")).toBeTruthy();
+
+    // Keep the post-write read pending. Rollback and the toast cannot get their answer from it.
+    server.board = () => new Promise(() => {});
+    await reactAct(async () => settle());
+    if (outcome === "refused") {
+      await waitFor(() => expect(within(source()).queryByText("Card 1")).toBeTruthy());
+      expect(within(destination()).queryByText("Card 1")).toBeNull();
+    } else {
+      await waitFor(() => expect(useToasts.getState().toasts.some((item) => item.title === "#1 is in the queue")).toBe(true));
+    }
   });
 });
 describe("a page of delivered cards is the project's own", () => {

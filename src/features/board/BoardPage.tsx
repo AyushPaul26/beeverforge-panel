@@ -30,8 +30,9 @@ export function BoardPage() {
   // is the page's own, so the open card and the label filter stay as they are while it changes.
   const [pastWindow, setPastWindow] = useState<{ project: string; offset: number } | null>(null);
   const done = pastWindow?.project === project ? pastWindow.offset : undefined;
+  const boardRead = q.board(project, undefined, undefined, done);
   const board = useQuery({
-    ...q.board(project, undefined, undefined, done),
+    ...boardRead,
     // The page that was there stays until the next one has come: Done is not drawn as loading.
     // Only for this project: another project's board is not drawn under it while its own is read.
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === project ? previous : undefined),
@@ -40,7 +41,7 @@ export function BoardPage() {
       return secs && secs > 0 ? secs * 1000 : false;
     },
   });
-  const writes = useBoardWrites(project);
+  const writes = useBoardWrites(project, boardRead.queryKey);
   const readOnly = useReadOnly();
   // Said only once the server has named a product-only credential: a board whose credential is
   // still being asked is read-only too, and is not told it is (#435).

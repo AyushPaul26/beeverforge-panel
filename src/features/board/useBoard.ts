@@ -11,7 +11,7 @@ import type { Fields } from "./cardBody";
 const said = (e: unknown) =>
   e instanceof Error ? e.message : "it did not say why";
 
-export function useBoardWrites(project: string) {
+export function useBoardWrites(project: string, boardKey = keys.board(project)) {
   const client = useQueryClient();
   const refresh = () =>
     void client.invalidateQueries({ queryKey: ["board", project] });
@@ -20,8 +20,9 @@ export function useBoardWrites(project: string) {
     mutationFn: (v: { issue: string; column: string }) =>
       act("card_move", { project, issue: v.issue, column: v.column }),
     onMutate: async ({ issue, column }) => {
-      const key = keys.board(project);
-      await client.cancelQueries({ queryKey: key });
+      // Keep the move on the page it was made from, even if the user pages away.
+      const key = boardKey;
+      await client.cancelQueries({ queryKey: key, exact: true });
       const before = client.getQueryData<BoardRead>(key);
       client.setQueryData<BoardRead>(key, (b) =>
         b
@@ -33,16 +34,14 @@ export function useBoardWrites(project: string) {
             }
           : b,
       );
-      return { before };
+      return { before, key };
     },
     onError: (e, { issue }, ctx) => {
-      if (ctx?.before) client.setQueryData(keys.board(project), ctx.before);
+      if (ctx?.before) client.setQueryData(ctx.key, ctx.before);
       toast.alarm(`#${issue} stays where it was`, said(e));
     },
-    onSuccess: (out, { issue, column }) => {
-      const queue = client.getQueryData<BoardRead>(
-        keys.board(project),
-      )?.pickup_column;
+    onSuccess: (out, { issue, column }, ctx) => {
+      const queue = client.getQueryData<BoardRead>(ctx?.key ?? boardKey)?.pickup_column;
       if (column === queue)
         toast.ok(
           `#${issue} is in the queue`,
